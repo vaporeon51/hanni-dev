@@ -36,7 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.sorter_catalog import attach_leaderboard_ids, catalog_rating_rows, normalize_catalog_memberships, DISPLAY_NAME_ALIASES
+from src.sorter_catalog import append_portrait_rosters, attach_leaderboard_ids, catalog_rating_rows, normalize_catalog_memberships, DISPLAY_NAME_ALIASES
 
 from dotenv import load_dotenv
 
@@ -482,6 +482,9 @@ def main() -> int:
                 entry["leaderboard_id"] = old["leaderboard_id"]
     attach_leaderboard_ids(entries)
     normalize_catalog_memberships(entries, group_defs)
+    upstream_count = len(entries)
+    append_portrait_rosters(entries, group_defs)
+    manual_count += sum(e["kind"] == "idol" for e in entries[upstream_count:])
     matched_idols = sum(e["kind"] == "idol" and bool(e.get("role_id")) for e in entries)
     role_photos = {
         entry["role_id"]: entry["local"]

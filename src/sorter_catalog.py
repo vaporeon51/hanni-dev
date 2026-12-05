@@ -177,3 +177,40 @@ def catalog_group_memberships(entries, definitions):
             for g in e["groups"] if g in group_names
         })
     ]
+
+
+# Explicit starting IDs keep shared sorter links stable across catalog rebuilds.
+PORTRAIT_ROSTERS = (
+    (1031, "A2O LITE", "gen5", ("Young", "Oa", "Ayune", "Aijing", "Himeki", "Rada", "Xili", "Vora", "Merci")),
+    (1040, "KATSEYE", "gen5", ("Daniela", "Lara", "Manon", "Megan", "Sophia", "Yoonchae")),
+    (1046, "TUIDE", "gen5", ("Seohee", "Seoyeon", "Elena", "Jia", "Saki", "Seah", "Yi Hani")),
+    (1053, "XG", "gen4", ("Jurin", "Chisa", "Hinata", "Harvey", "Juria", "Maya")),
+)
+
+
+def append_portrait_rosters(entries, definitions):
+    """Extend the normalized upstream catalog with locally curated portraits."""
+    cocona = next(e for e in entries if e["id"] == 372)
+    if cocona["short"] != "Cocona" or entries[-1]["id"] != 1030:
+        raise ValueError("Review local portrait IDs against the upstream catalog")
+    cocona.update(group="XG", groups=["XG", "Cocona"])
+    for index, (first_id, group, generation, members) in enumerate(PORTRAIT_ROSTERS):
+        definitions.append({"name": group, "key": group, "gen": [generation]})
+        for card_id, member in enumerate(members, first_id):
+            name = f"{group} {member}"
+            filename = name.lower().replace(" ", "-") + ".jpg"
+            portrait = f"/static/sorter/idols/{filename}"
+            entries.append({
+                "id": card_id, "kind": "idol", "name": name, "short": member,
+                "group": group, "groups": [group], "gen": [generation],
+                "img": filename, "local": portrait, "photo": None, "fallback": portrait,
+                "role_id": None, "leaderboard_id": f"sorter:{card_id}",
+            })
+        # Group mode needs its own display name and ID even with a member cover.
+        cover = entries[-len(members)]
+        entries.append({
+            "id": 1059 + index, "kind": "group", "name": group, "short": group,
+            "group": group, "groups": [], "gen": [], "role_id": None,
+            **{key: cover[key] for key in ("img", "local", "photo", "fallback")},
+        })
+    entries.sort(key=lambda entry: entry["id"])

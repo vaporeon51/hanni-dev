@@ -179,24 +179,22 @@ def catalog_group_memberships(entries, definitions):
     ]
 
 
-# Explicit starting IDs keep shared sorter links stable across catalog rebuilds.
+# Explicit card IDs keep shared sorter links stable across catalog rebuilds.
 PORTRAIT_ROSTERS = (
-    (1031, "A2O LITE", "gen5", ("Young", "Oa", "Ayune", "Aijing", "Himeki", "Rada", "Xili", "Vora", "Merci")),
-    (1040, "KATSEYE", "gen5", ("Daniela", "Lara", "Manon", "Megan", "Sophia", "Yoonchae")),
-    (1046, "TUIDE", "gen5", ("Seohee", "Seoyeon", "Elena", "Jia", "Saki", "Seah", "Yi Hani")),
-    (1053, "XG", "gen4", ("Jurin", "Chisa", "Hinata", "Harvey", "Juria", "Maya")),
+    (range(1031, 1040), "A2O LITE", "gen5", ("Young", "Oa", "Ayune", "Aijing", "Himeki", "Rada", "Xili", "Vora", "Merci")),
+    (range(1040, 1046), "KATSEYE", "gen5", ("Daniela", "Lara", "Manon", "Megan", "Sophia", "Yoonchae")),
+    (range(1046, 1053), "TUIDE", "gen5", ("Seohee", "Seoyeon", "Elena", "Jia", "Saki", "Seah", "Yi Hani")),
+    ((1053, 1054, 1055, 1056, 1057, 1058, 1063), "XG", "gen4", ("Jurin", "Chisa", "Hinata", "Harvey", "Juria", "Maya", "Cocona")),
 )
 
 
 def append_portrait_rosters(entries, definitions):
     """Extend the normalized upstream catalog with locally curated portraits."""
-    cocona = next(e for e in entries if e["id"] == 372)
-    if cocona["short"] != "Cocona" or entries[-1]["id"] != 1030:
+    if entries[-1]["id"] != 1030:
         raise ValueError("Review local portrait IDs against the upstream catalog")
-    cocona.update(group="XG", groups=["XG", "Cocona"])
-    for index, (first_id, group, generation, members) in enumerate(PORTRAIT_ROSTERS):
+    for index, (card_ids, group, generation, members) in enumerate(PORTRAIT_ROSTERS):
         definitions.append({"name": group, "key": group, "gen": [generation]})
-        for card_id, member in enumerate(members, first_id):
+        for card_id, member in zip(card_ids, members, strict=True):
             name = f"{group} {member}"
             filename = name.lower().replace(" ", "-") + ".jpg"
             portrait = f"/static/sorter/idols/{filename}"

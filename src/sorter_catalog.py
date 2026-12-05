@@ -206,11 +206,11 @@ def append_portrait_rosters(entries, definitions):
                 "img": filename, "local": portrait, "photo": None, "fallback": portrait,
                 "role_id": None, "leaderboard_id": f"sorter:{card_id}",
             })
-        # Group mode needs its own display name and ID even with a member cover.
-        cover = entries[-len(members)]
+        filename = group.lower().replace(" ", "-") + "-group.jpg"
+        cover = f"/static/sorter/idols/{filename}"
         entries.append({
             "id": 1059 + index, "kind": "group", "name": group, "short": group,
             "group": group, "groups": [], "gen": [], "role_id": None,
-            **{key: cover[key] for key in ("img", "local", "photo", "fallback")},
+            "img": filename, "local": cover, "photo": None, "fallback": cover,
         })
     entries.sort(key=lambda entry: entry["id"])

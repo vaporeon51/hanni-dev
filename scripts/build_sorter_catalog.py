@@ -70,6 +70,8 @@ GROUP_COVER_OVERRIDES = {
 }
 
 IDOL_PHOTO_OVERRIDES = {
+    "FIFTY FIFTY Athena": "/static/sorter/idols/fifty-fifty-athena.jpg",
+    "TWICE Nayeon": "/static/sorter/idols/twice-nayeon.jpg",
     # Hand-picked sorter portraits (vendored under static/sorter/idols/).
     # These win over the photo-cache mapping and survive rebuilds.
     "tripleS Kim Yooyeon": "/static/sorter/idols/tripleS-kim-yooyeon.jpg",

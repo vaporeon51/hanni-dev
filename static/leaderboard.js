@@ -270,13 +270,13 @@
       const data = await response.json();
       if (token !== requestToken) return;
       if (!data.entries.length) {
-        board.innerHTML = `<div class="loading">No ${requestedKind} ranked yet.</div>`;
+        board.innerHTML = `<div class="board-state">No ${requestedKind} ranked yet.</div>`;
         return;
       }
       board.innerHTML = requestedKind === "idols" ? renderIdols(data) : renderGroups(data);
     } catch {
       if (token !== requestToken) return;
-      board.innerHTML = '<div class="loading">Could not load the board. Please refresh to try again.</div>';
+      board.innerHTML = '<div class="board-state">Could not load the board. Please refresh to try again.</div>';
     }
   }
 

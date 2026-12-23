@@ -54,7 +54,3 @@ def enqueue_priority_url(url: str) -> bool:
 
 def take_priority_urls(limit: int) -> list[str]:
     return _PRIORITY_URLS.take(limit)
-
-
-def priority_url_count() -> int:
-    return len(_PRIORITY_URLS)

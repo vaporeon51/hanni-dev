@@ -1,12 +1,12 @@
 :root {
   color-scheme: light;
   --page: #fffafb;
-  --card: #ffffff;
-  --text: #33272d;
-  --muted: #82717a;
-  --line: #ecdee4;
+  --card: rgba(255, 255, 255, .88);
+  --text: #3b2a33;
+  --muted: #846f7a;
+  --line: #ecdde4;
   --pink: #e99aba;
-  --pink-dark: #ba557d;
+  --pink-dark: #b84d79;
   --pink-soft: #fff2f7;
 }
 * { box-sizing: border-box; }
@@ -14,136 +14,145 @@ body {
   display: flex;
   flex-direction: column;
   margin: 0;
+  padding-top: 18px;
   min-height: 100vh;
+  min-height: 100dvh;
   background:
-    radial-gradient(circle at 12% 8%, rgba(255, 214, 232, 0.85), transparent 24rem),
-    radial-gradient(circle at 88% 18%, rgba(240, 174, 201, 0.5), transparent 26rem),
-    radial-gradient(ellipse at 50% 100%, rgba(233, 154, 186, 0.22), transparent 30rem),
-    linear-gradient(180deg, #fff8fb 0%, #ffedf4 55%, #fbdcec 100%);
+    radial-gradient(circle at 14% 6%, rgba(255, 214, 232, .8), transparent 24rem),
+    radial-gradient(circle at 86% 16%, rgba(240, 174, 201, .45), transparent 26rem),
+    radial-gradient(ellipse at 50% 100%, rgba(233, 154, 186, .2), transparent 30rem),
+    linear-gradient(180deg, #fff9fc 0%, #ffeff6 55%, #fce1ef 100%);
   color: var(--text);
   font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 .shell {
   flex: 1 0 auto;
-  width: min(880px, calc(100% - 32px));
+  width: min(860px, calc(100% - 32px));
   margin: 0 auto;
-  padding: 24px 0 64px;
+  padding: 6px 0 52px;
 }
-.hero { text-align: center; padding: 36px 0 4px; }
+.hero { text-align: center; padding: 14px 0 0; }
 .hero h1 {
   margin: 0;
   color: var(--pink-dark);
-  font-size: clamp(4rem, 14vw, 7rem);
+  font-size: clamp(3.8rem, 13vw, 6.4rem);
   font-family: Georgia, "Times New Roman", serif;
   font-weight: 400;
-  letter-spacing: -0.09em;
+  letter-spacing: -.085em;
   line-height: 1;
 }
 .hero h1 span { color: var(--pink); }
-.menu-section { margin-top: 44px; }
+.menu-section { margin-top: 28px; }
 .menu-section h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  margin: 0 0 22px;
+  gap: 10px;
+  margin: 0 0 18px;
   color: var(--pink-dark);
   font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(1.7rem, 5vw, 2.3rem);
+  font-size: clamp(1.6rem, 4.5vw, 2.15rem);
   font-weight: 400;
-  letter-spacing: -0.02em;
+  letter-spacing: -.02em;
 }
-.menu-grid { display: grid; gap: 16px; }
+.menu-grid { display: grid; gap: 15px; }
 .menu-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .menu-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .menu-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 34px 22px 30px;
-  border: 1px solid var(--line);
+  justify-content: center;
+  gap: 7px;
+  padding: 28px 22px 26px;
+  border: 1px solid rgba(236, 221, 228, .92);
   border-radius: 22px;
   background: var(--card);
-  box-shadow: 0 10px 32px rgba(133, 78, 101, 0.07);
+  box-shadow: 0 8px 28px rgba(133, 78, 101, .065), inset 0 1px 0 rgba(255, 255, 255, .9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: inherit;
   text-align: center;
   text-decoration: none;
-  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease, background-color 160ms ease;
 }
-@media (hover: hover) and (pointer: fine) {
-  .menu-card:hover {
-    transform: translateY(-3px);
-    border-color: var(--pink);
-    box-shadow: 0 16px 40px rgba(186, 85, 125, 0.14);
-  }
-  .menu-section.nsfw .menu-card:hover {
-    border-color: var(--pink);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
-  }
-}
-/* nsfw cards wear the dark side palette so the split reads at a glance */
-.menu-section.nsfw .menu-card {
-  border-color: #3a2b37;
-  background: #211a24;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
-}
-.menu-section.nsfw .menu-card strong { color: #f2b1cc; }
-.menu-section.nsfw .menu-desc { text-wrap: pretty; color: #a78fa0; }
-.menu-section h2 .icon { width: 30px; height: 30px; color: var(--pink-dark); }
-.menu-emoji .icon { width: 44px; height: 44px; color: var(--pink); }
-.menu-section.nsfw h2 .icon { color: #f2b1cc; }
-.menu-section.nsfw .menu-emoji .icon { color: #f2b1cc; }
-.nsfw-divider .icon { width: 14px; height: 14px; }
-.menu-emoji { display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
+.menu-section h2 .icon { width: 28px; height: 28px; color: var(--pink-dark); }
+.menu-emoji { display: flex; align-items: center; justify-content: center; margin-bottom: 3px; }
+.menu-emoji .icon { width: 42px; height: 42px; color: var(--pink); }
 .menu-card strong {
   color: var(--pink-dark);
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   font-weight: 400;
-  letter-spacing: -0.03em;
+  letter-spacing: -.025em;
 }
-.menu-desc { text-wrap: pretty; color: var(--muted); font-size: 0.74rem; line-height: 1.5; max-width: 30ch; }
+.menu-desc {
+  text-wrap: pretty;
+  color: var(--muted);
+  font-size: .74rem;
+  line-height: 1.5;
+  max-width: 30ch;
+}
 .nsfw-divider {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin: 52px auto 0;
-  max-width: 560px;
+  margin: 34px auto 0;
+  max-width: 520px;
   color: var(--pink);
-  font-size: 1rem;
-  text-shadow: 0 0 14px rgba(233, 154, 186, 0.55);
 }
+.nsfw-divider .icon { width: 14px; height: 14px; }
 .nsfw-divider::before,
 .nsfw-divider::after {
   content: "";
   flex: 1;
   height: 1px;
-  border: 0;
 }
 .nsfw-divider::before {
-  background: linear-gradient(90deg, transparent, rgba(233, 154, 186, 0.65));
+  background: linear-gradient(90deg, transparent, rgba(233, 154, 186, .58));
 }
 .nsfw-divider::after {
-  background: linear-gradient(90deg, rgba(233, 154, 186, 0.65), transparent);
+  background: linear-gradient(90deg, rgba(233, 154, 186, .58), transparent);
 }
 .menu-section.nsfw {
-  margin-top: 30px;
-  border: 1px solid #54405a;
+  margin-top: 24px;
+  border: 1px solid #48364e;
   border-radius: 26px;
   background:
-    radial-gradient(circle at 50% 0%, rgba(233, 154, 186, 0.16), transparent 70%),
-    linear-gradient(180deg, #342639 0%, #201826 100%);
-  box-shadow: 0 18px 55px rgba(186, 85, 125, 0.28);
-  padding: 32px 28px 36px;
+    radial-gradient(circle at 50% 0%, rgba(233, 154, 186, .14), transparent 68%),
+    linear-gradient(180deg, #302235 0%, #1d1522 100%);
+  box-shadow: 0 22px 54px rgba(34, 16, 30, .24), inset 0 1px 0 rgba(242, 177, 204, .14);
+  padding: 28px 26px 32px;
 }
-.menu-section.nsfw h2 { color: #f2b1cc; }
+.menu-section.nsfw h2,
+.menu-section.nsfw h2 .icon,
+.menu-section.nsfw .menu-emoji .icon { color: #f2b1cc; }
+.menu-section.nsfw .menu-card {
+  border-color: rgba(233, 154, 186, .14);
+  background: rgba(26, 20, 30, .86);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.menu-section.nsfw .menu-card strong { color: #f2b1cc; }
+.menu-section.nsfw .menu-desc { color: #ab94a5; }
+@media (hover: hover) and (pointer: fine) {
+  .menu-card:hover {
+    transform: translateY(-3px);
+    border-color: var(--pink);
+    background: #fff;
+    box-shadow: 0 16px 38px rgba(184, 77, 121, .13);
+  }
+  .menu-section.nsfw .menu-card:hover {
+    border-color: rgba(233, 154, 186, .55);
+    background: rgba(34, 26, 40, .96);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, .42);
+  }
+}
 .site-credit {
   flex: none;
-  padding: 0 16px max(18px, env(safe-area-inset-bottom));
+  padding: 0 16px max(20px, env(safe-area-inset-bottom));
   color: var(--muted);
-  font-size: 0.6rem;
-  letter-spacing: 0.02em;
+  font-size: .7rem;
+  letter-spacing: .02em;
   text-align: center;
 }
 a:focus-visible {
@@ -151,13 +160,13 @@ a:focus-visible {
   outline-offset: 3px;
 }
 @media (max-width: 640px) {
-  .shell { padding-top: 12px; }
-  .hero { padding-top: 18px; }
+  .shell { padding-top: 2px; }
+  .hero { padding-top: 6px; }
   .menu-grid-2,
   .menu-grid-3 { grid-template-columns: minmax(0, 1fr); }
-  .menu-card { padding: 26px 20px; }
+  .menu-card { padding: 24px 20px; }
   .menu-emoji .icon { width: 36px; height: 36px; }
-  .menu-section.nsfw { padding: 24px 16px 28px; border-radius: 22px; }
+  .menu-section.nsfw { padding: 24px 16px 26px; border-radius: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .menu-card { transition: none; }

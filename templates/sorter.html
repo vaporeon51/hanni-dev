@@ -17,16 +17,16 @@
   </head>
   <body data-catalog="/static/sorter/catalog.json?v={{ static_version }}" data-embeds="/static/sorter/embed-photos.json?v={{ static_version }}">
     {% set active = "sorter" %}{% include "_nav.html" %}
-    <div class="topbar">
-      <button id="help" class="text-button">how it works ↗</button>
-    </div>
     <main>
-      <nav class="steps" aria-label="Sorting progress">
-        <span id="step-setup" aria-current="step">01 <b>Select</b></span><i
-        >──</i><span id="step-sort">02 <b>Sort</b></span><i>──</i><span
-          id="step-results"
-        >03 <b>Results</b></span>
-      </nav>
+      <div class="steps-bar">
+        <nav class="steps" aria-label="Sorting progress">
+          <span id="step-setup" aria-current="step">01 <b>Select</b></span><i
+          >──</i><span id="step-sort">02 <b>Sort</b></span><i>──</i><span
+            id="step-results"
+          >03 <b>Results</b></span>
+        </nav>
+        <button id="help" class="text-button">how it works ↗</button>
+      </div>
       <section id="setup">
         <div id="resume-banner" class="resume" hidden>
           <span id="resume-message">Your ranking is in progress.</span><button
@@ -44,7 +44,7 @@
                 <button data-mode="groups" aria-pressed="false">Groups</button>
               </div>
             </div>
-            <label class="search"><span aria-hidden="true">⌕</span><input
+            <label class="search"><svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.8 4.8"/></svg><input
                 id="search"
                 name="q"
                 type="search"

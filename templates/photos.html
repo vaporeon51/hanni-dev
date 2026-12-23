@@ -12,14 +12,14 @@
     <script src="/static/site-navigation.js?v={{ static_version }}" defer></script>
   </head>
   <body data-catalog="/static/sorter/catalog.json?v={{ static_version }}" data-embeds="/static/sorter/embed-photos.json?v={{ static_version }}">
-    {% set active = "sorter" %}{% include "_nav.html" %}
+    {% set active = "photos" %}{% include "_nav.html" %}
     <main class="shell">
       <header class="masthead">
         <h1>idol photos <span>♡</span></h1>
         <p class="standfirst">Every portrait in the sorter, in one wall. Pink dot = saved on our server, grey = Discord copy, hollow = original web address.</p>
       </header>
       <div class="controls">
-        <label class="search"><span aria-hidden="true">⌕</span><input
+        <label class="search"><svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.8 4.8"/></svg><input
             id="search"
             name="q"
             type="search"
@@ -31,7 +31,6 @@
       <section id="wall" aria-live="polite" aria-label="Idol photos"></section>
     </main>
     <footer class="site-foot"><span>made by glaceon</span><a href="/sorter">sorter →</a></footer>
-    <div id="toast" role="status" hidden></div>
     <script src="/static/photos.js?v={{ static_version }}" defer></script>
   </body>
 </html>

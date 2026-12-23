@@ -123,7 +123,7 @@
       });
       render(items, embeds, order, catalog.groups || []);
     } catch {
-      wall.innerHTML = '<div class="loading">Could not load photos. Please refresh to try again.</div>';
+      wall.innerHTML = '<div class="empty">Could not load photos. Please refresh to try again.</div>';
     }
   }
 

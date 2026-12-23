@@ -23,25 +23,17 @@ const viewCache = new Map();
 const pendingMediaStarts = new Set();
 
 const $ = (id) => document.getElementById(id);
-const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-
+const mediaKit = window.HanniMedia;
 const navigation = window.SiteNavigation;
 const filterOptions = { sorts: ["random", "latest", "top"], defaultSort: "random" };
 navigation.normalize(filterOptions);
 
-function filtersFromLocation() {
-  return navigation.readFilters(filterOptions);
-}
-
-function filterUrl(filters) {
-  return navigation.filterUrl(filters, { remove: ["collection"] });
-}
-
-function applyFilters(filters) {
+const filtersFromLocation = () => navigation.readFilters(filterOptions);
+const filterUrl = (filters) => navigation.filterUrl(filters, { remove: ["collection"] });
+const applyFilters = (filters) => {
   $("query").value = filters.query;
   $("sort").value = filters.sort;
-}
+};
 
 function collectionIdFromLocation() {
   const value = new URL(window.location.href).searchParams.get("collection");
@@ -60,40 +52,9 @@ function initializeHistory() {
   if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
 }
 
-function lockMobileMediaHeight() {
-  if (!window.matchMedia("(max-width: 620px)").matches) {
-    document.documentElement.style.removeProperty("--mobile-media-max-height");
-    return;
-  }
-  const viewportHeight = window.visualViewport?.height || window.innerHeight;
-  document.documentElement.style.setProperty(
-    "--mobile-media-max-height",
-    `${Math.floor(viewportHeight * 0.72)}px`,
-  );
-}
-
-lockMobileMediaHeight();
-window.addEventListener("orientationchange", () => {
-  window.setTimeout(lockMobileMediaHeight, 250);
-});
-
-const videoPlaybackObserver = "IntersectionObserver" in window
-  ? new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting && entry.intersectionRatio > 0) {
-          entry.target.play().catch(() => {});
-        } else {
-          entry.target.pause();
-        }
-      });
-    }, { threshold: [0, 0.01] })
-  : null;
-
-const mediaWindowObserver = "IntersectionObserver" in window
-  ? new IntersectionObserver((entries) => {
-      entries.forEach((entry) => entry.target._mediaController?.setNearViewport(entry.isIntersecting));
-    }, { rootMargin: MEDIA_PRELOAD_MARGIN, threshold: 0 })
-  : null;
+mediaKit.bindMobileMediaHeight();
+const videoPlaybackObserver = mediaKit.createVideoPlaybackObserver();
+const mediaWindowObserver = mediaKit.createMediaWindowObserver(MEDIA_PRELOAD_MARGIN);
 
 const feedEndObserver = "IntersectionObserver" in window
   ? new IntersectionObserver((entries) => {
@@ -129,17 +90,11 @@ function cancelContinuationTimer() {
 }
 
 function sentinelIsNearViewport() {
-  const sentinel = $("feed-sentinel");
-  return sentinel.getBoundingClientRect().top <= window.innerHeight + 900;
+  return $("feed-sentinel").getBoundingClientRect().top <= window.innerHeight + 900;
 }
 
 function scheduleFeedContinuation() {
-  if (
-    state.continuationTimer !== null
-    || state.mode !== "feed"
-    || !state.hasMore
-    || state.loadingMore
-  ) return;
+  if (state.continuationTimer !== null || state.mode !== "feed" || !state.hasMore || state.loadingMore) return;
   const delay = Math.max(0, state.nextContinuationAt - Date.now());
   state.continuationTimer = window.setTimeout(() => {
     state.continuationTimer = null;
@@ -147,37 +102,14 @@ function scheduleFeedContinuation() {
   }, delay);
 }
 
-function setTimelineToolsVisible(visible) {
-  $("timeline-tools").hidden = !visible;
-}
-
-let timelineToolsFrame = null;
-function updateTimelineTools() {
-  setTimelineToolsVisible(state.mode === "feed" && window.scrollY > 500);
-}
-
-function scheduleTimelineToolsUpdate() {
-  if (timelineToolsFrame !== null) return;
-  timelineToolsFrame = window.requestAnimationFrame(() => {
-    timelineToolsFrame = null;
-    updateTimelineTools();
-  });
-}
-
-function focusSearch() {
-  const search = $("feed-form");
-  const reducedMotion = reducedMotionQuery.matches;
-  search.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
-  window.setTimeout(() => $("query").focus({ preventScroll: true }), reducedMotion ? 0 : 350);
-}
-
-function jumpToTop() {
-  const reducedMotion = reducedMotionQuery.matches;
-  $("feed-form").scrollIntoView({
-    behavior: reducedMotion ? "auto" : "smooth",
-    block: "start",
-  });
-}
+const timelineTools = mediaKit.createTimelineTools({
+  formEl: $("feed-form"),
+  queryEl: $("query"),
+  toolsEl: $("timeline-tools"),
+  searchBtn: $("timeline-search"),
+  topBtn: $("timeline-top"),
+  canShow: () => state.mode === "feed",
+});
 
 function clearFeed() {
   cancelContinuationTimer();
@@ -187,7 +119,7 @@ function clearFeed() {
   while (feed.firstChild) feed.removeChild(feed.firstChild);
   setSentinel();
   setStatus("");
-  setTimelineToolsVisible(false);
+  timelineTools.setVisible(false);
 }
 
 function setCollectionHeading(label = "", count = 0) {
@@ -201,9 +133,7 @@ function setCollectionHeading(label = "", count = 0) {
 }
 
 function disposeView(snapshot) {
-  snapshot.nodes.forEach((node) => {
-    node._mediaController?.dispose();
-  });
+  snapshot.nodes.forEach((node) => node._mediaController?.dispose());
 }
 
 function cacheView(key, snapshot) {
@@ -220,8 +150,6 @@ function cacheView(key, snapshot) {
 
 function captureCurrentView() {
   cancelPendingMediaStarts();
-  // Read this before detaching the cards. Removing the feed collapses the
-  // document and can clamp window.scrollY back to zero on mobile browsers.
   const scrollY = window.scrollY;
   const nodes = Array.from($("feed").childNodes);
   nodes.forEach((node) => node.remove());
@@ -243,246 +171,18 @@ function storeCurrentView() {
   cacheView(state.historyKey, captureCurrentView());
 }
 
-function formatDate(value) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return dateFormatter.format(date);
-}
-
-function externalLink(item, text = "open source") {
-  const link = document.createElement("a");
-  link.href = item.url;
-  link.target = "_blank";
-  link.rel = "noreferrer noopener";
-  link.textContent = text;
-  return link;
-}
+const externalLink = (item, text = "open source") => mediaKit.externalLink(item, text);
 
 function createMedia(item, onUnavailable = () => {}) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "card-media is-loading";
-  wrapper.textContent = "loading media…";
-  let media = null;
-  let resolved = null;
-  let loading = false;
-  let failed = false;
-  let nearViewport = false;
-  let disposed = false;
-  let requestController = null;
-  let retryTimer = null;
-  let retryCount = 0;
-
-  const cancelRetry = () => {
-    if (retryTimer === null) return;
-    window.clearTimeout(retryTimer);
-    retryTimer = null;
-  };
-
-  const releaseMedia = ({ preserveHeight = false } = {}) => {
-    if (preserveHeight) {
-      const height = wrapper.getBoundingClientRect().height;
-      if (height > 0) wrapper.style.minHeight = `${Math.ceil(height)}px`;
-    }
-    if (media?.tagName === "VIDEO") {
-      videoPlaybackObserver?.unobserve(media);
-      media.pause();
-    }
-    if (media) {
-      media.onerror = null;
-      media.onload = null;
-      media.onloadeddata = null;
-      media.removeAttribute("src");
-      if (media.tagName === "VIDEO") media.load();
-    }
-    media = null;
-  };
-
-  const showSourceLink = () => {
-    if (disposed) return;
-    failed = true;
-    cancelRetry();
-    releaseMedia();
-    wrapper.replaceChildren(externalLink(item, "open source link"));
-    wrapper.className = "card-media is-ready card-link";
-    wrapper.style.minHeight = "";
-  };
-
-  const scheduleRetry = (delay) => {
-    if (disposed || !nearViewport) return;
-    cancelRetry();
-    releaseMedia({ preserveHeight: true });
-    wrapper.replaceChildren();
-    wrapper.className = "card-media is-loading";
-    wrapper.textContent = "media is catching up…";
-    retryTimer = window.setTimeout(() => {
-      retryTimer = null;
-      if (nearViewport && !disposed) load();
-    }, delay);
-  };
-
-  const hideUnavailable = () => {
-    if (disposed) return;
-    controller.dispose();
-    onUnavailable();
-  };
-
-  const handleMediaError = async () => {
-    if (disposed) return;
-    // Media elements do not expose HTTP status. Confirm a 404 with a tiny
-    // range request before hiding; network/codec errors keep normal retries.
-    const probe = new AbortController();
-    requestController?.abort();
-    requestController = probe;
-    const timeout = window.setTimeout(() => probe.abort(), 15000);
-    try {
-      const response = await fetch(resolved.url, {
-        headers: { Range: "bytes=0-0" }, signal: probe.signal, cache: "no-store",
-      });
-      response.body?.cancel().catch(() => {});
-      if (response.status === 404) {
-        hideUnavailable();
-        return;
-      }
-    } catch (_) {
-      // An inconclusive probe must not hide content.
-    } finally {
-      window.clearTimeout(timeout);
-      if (requestController === probe) requestController = null;
-    }
-    if (disposed) return;
-    if (retryCount >= MEDIA_RETRY_DELAYS_MS.length) {
-      showSourceLink();
-      return;
-    }
-    scheduleRetry(MEDIA_RETRY_DELAYS_MS[retryCount]);
-    retryCount += 1;
-  };
-
-  const showResolvedMedia = (payload) => {
-    if (!payload || !["video", "image"].includes(payload.kind) || !payload.url) {
-      showSourceLink();
-      return;
-    }
-    resolved = payload;
-    if (disposed || !nearViewport) return;
-    showCollectionLink(item, Number(payload.collection_count) || 0);
-    if (!media || (media.tagName === "VIDEO") !== (resolved.kind === "video")) {
-      media = window.HanniMedia.create(resolved.kind, item.label || "Feed item");
-    }
-    wrapper.replaceChildren(media);
-    wrapper.className = "card-media is-loading";
-    media.onerror = handleMediaError;
-    const onReady = () => {
-      if (disposed || !media) return;
-      wrapper.className = "card-media is-ready";
-      wrapper.style.minHeight = "";
-      media.style.width = "";
-      media.style.height = "";
-      if (resolved.kind === "video") {
-        if (videoPlaybackObserver) videoPlaybackObserver.observe(media);
-        else media.play().catch(() => {});
-      }
-    };
-    if (resolved.kind === "video") media.onloadeddata = onReady;
-    else media.onload = onReady;
-    media.src = resolved.url;
-    if (resolved.kind === "video") media.load();
-  };
-
-  const load = async () => {
-    if (disposed || failed || loading || retryTimer !== null) return;
-    if (resolved) {
-      if (!media?.getAttribute("src")) showResolvedMedia(resolved);
-      return;
-    }
-    loading = true;
-    const currentController = new AbortController();
-    requestController = currentController;
-    try {
-      const response = await fetch(`/api/feed/${item.content_link_id}/media`, {
-        signal: currentController.signal,
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (response.status === 404) {
-        hideUnavailable();
-        return;
-      }
-      if (!response.ok) {
-        const error = new Error(payload.detail || "media unavailable");
-        error.isTransient = [429, 502, 503, 504].includes(response.status);
-        error.retryAfter = Math.max(0, Number(response.headers.get("Retry-After")) || 0) * 1000;
-        throw error;
-      }
-      showResolvedMedia(payload);
-    } catch (error) {
-      if (error.name === "AbortError") return;
-      if (error.isTransient && retryCount < MEDIA_RETRY_DELAYS_MS.length && nearViewport) {
-        const delay = Math.max(error.retryAfter, MEDIA_RETRY_DELAYS_MS[retryCount]);
-        retryCount += 1;
-        scheduleRetry(delay);
-      } else {
-        showSourceLink();
-      }
-    } finally {
-      if (requestController === currentController) requestController = null;
-      loading = false;
-    }
-  };
-
-  const unload = () => {
-    cancelRetry();
-    if (!media || media.tagName !== "VIDEO" || !resolved || !media.getAttribute("src")) return;
-    const rect = media.getBoundingClientRect();
-    if (rect.height > 0) {
-      wrapper.style.minHeight = `${Math.ceil(wrapper.getBoundingClientRect().height)}px`;
-      media.style.width = `${Math.ceil(rect.width)}px`;
-      media.style.height = `${Math.ceil(rect.height)}px`;
-    }
-    videoPlaybackObserver?.unobserve(media);
-    media.pause();
-    media.removeAttribute("src");
-    media.load();
-    wrapper.className = "card-media is-loading";
-    wrapper.replaceChildren(media);
-  };
-
-  const controller = {
-    element: wrapper,
-    observe() {
-      if (disposed) return;
-      wrapper._mediaController = controller;
-      if (mediaWindowObserver) mediaWindowObserver.observe(wrapper);
-      else {
-        nearViewport = true;
-        load();
-      }
-    },
-    setNearViewport(isNear) {
-      nearViewport = isNear;
-      if (isNear) load();
-      else unload();
-    },
-    dispose() {
-      disposed = true;
-      nearViewport = false;
-      cancelRetry();
-      requestController?.abort();
-      requestController = null;
-      mediaWindowObserver?.unobserve(wrapper);
-      releaseMedia();
-    },
-  };
-  wrapper._mediaController = controller;
-  return controller;
-}
-
-function appendMeta(meta, text, className = "") {
-  if (!text) return;
-  const element = document.createElement("span");
-  if (className) element.className = className;
-  element.textContent = text;
-  meta.appendChild(element);
+  return window.HanniMedia.createCardMedia(item, {
+    onUnavailable,
+    onResolved: (payload) => showCollectionLink(item, Number(payload.collection_count) || 0),
+    mediaWindowObserver,
+    videoPlaybackObserver,
+    retryDelays: MEDIA_RETRY_DELAYS_MS,
+    linkBuilder: externalLink,
+    fallbackLabel: "Feed item",
+  });
 }
 
 function showCollectionLink(item, count) {
@@ -501,25 +201,13 @@ function showCollectionLink(item, count) {
   header.appendChild(link);
 }
 
-function feedbackButton(className, action, text, label) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = className;
-  button.dataset.action = action;
-  button.setAttribute("aria-label", label);
-  button.textContent = text;
-  return button;
-}
-
 function renderCard(item) {
   const card = document.createElement("article");
   card.className = "card";
   card.dataset.contentLinkId = String(item.content_link_id);
   card._item = item;
 
-  const media = createMedia(item, () => {
-    card.remove();
-  });
+  const media = createMedia(item, () => card.remove());
   if (media) card.appendChild(media.element);
 
   const body = document.createElement("div");
@@ -527,42 +215,31 @@ function renderCard(item) {
 
   const header = document.createElement("div");
   header.className = "card-header";
-
   const title = document.createElement("a");
   title.className = "card-title filter-link";
   title.dataset.filterQuery = item.label || "untitled link";
-  title.href = filterUrl({
-    query: title.dataset.filterQuery,
-    sort: $("sort").value,
-  }).href;
+  title.href = filterUrl({ query: title.dataset.filterQuery, sort: $("sort").value }).href;
   title.textContent = title.dataset.filterQuery;
   header.appendChild(title);
   body.appendChild(header);
 
   const meta = document.createElement("div");
   meta.className = "card-meta";
-  appendMeta(meta, item.uploaded_date ? `uploaded ${formatDate(item.uploaded_date)}` : "upload date unknown");
-  if (item.recovered_at || item.recovery_generation > 0) {
-    appendMeta(
-      meta,
-      item.recovered_at ? `recovered ${formatDate(item.recovered_at)}` : "recovered",
-      "recovered",
-    );
-  }
+  mediaKit.renderMeta(meta, item);
   body.appendChild(meta);
 
   const actions = document.createElement("div");
   actions.className = "card-actions";
-  actions.appendChild(feedbackButton("upvote", "upvote", "↑", "Upvote this link"));
+  actions.appendChild(mediaKit.feedbackButton("upvote", "upvote", "↑", "Upvote this link"));
   const score = document.createElement("span");
   score.className = "vote-score";
   score.dataset.count = "vote-score";
   score.textContent = `${(item.vote_score || 0) >= 0 ? "+" : ""}${item.vote_score || 0}`;
   score.title = "upvotes minus downvotes";
   actions.appendChild(score);
-  actions.appendChild(feedbackButton("downvote", "downvote", "↓", "Downvote this link"));
-  actions.appendChild(feedbackButton("report", "report", "report", "Report wrong idol"));
-  actions.appendChild(feedbackButton("copy", "copy", "copy link", "Copy the Imgur link"));
+  actions.appendChild(mediaKit.feedbackButton("downvote", "downvote", "↓", "Downvote this link"));
+  actions.appendChild(mediaKit.feedbackButton("report", "report", "report", "Report wrong idol"));
+  actions.appendChild(mediaKit.feedbackButton("copy", "copy", "copy link", "Copy the Imgur link"));
   body.appendChild(actions);
 
   const message = document.createElement("p");
@@ -619,7 +296,7 @@ function renderFeed() {
   appendCards(state.items);
   setStatus(`${state.items.length} link${state.items.length === 1 ? "" : "s"} loaded`);
   setSentinel(state.mode === "feed" ? (state.hasMore ? "" : "end of results") : "");
-  updateTimelineTools();
+  timelineTools.update();
 }
 
 function restoreView(snapshot) {
@@ -643,7 +320,7 @@ function restoreView(snapshot) {
   );
   setSentinel(state.mode === "feed" ? (state.hasMore ? "" : "end of results") : "");
   setStatus(snapshot.statusText);
-  updateTimelineTools();
+  timelineTools.update();
   refreshFeedSentinelObserver();
   window.requestAnimationFrame(() => window.scrollTo({ top: snapshot.scrollY, behavior: "auto" }));
 }
@@ -660,73 +337,33 @@ function updateFeedback(card, payload) {
 async function handleFeedback(card, control) {
   const id = card.dataset.contentLinkId;
   const action = control.dataset.action;
-  if (action === "copy") {
-    control.disabled = true;
-    try {
-      const copied = await copyLink(card, control);
-      if (copied) await recordImplicitUpvote(card, id);
-    } finally {
-      control.disabled = false;
-    }
-    return;
-  }
-
-  const reportReason = action === "report" ? "wrong_idol" : "";
-  const endpoint = action === "report"
-    ? `/api/feed/${id}/report?reason=${encodeURIComponent(reportReason)}`
-    : `/api/feed/${id}/vote/${action === "upvote" ? "up" : "down"}`;
   control.disabled = true;
   try {
+    if (action === "copy") {
+      try {
+        await mediaKit.copyText(card._item.url);
+        setFeedbackMessage(card, "link copied ♡");
+        const response = await fetch(`/api/feed/${id}/vote/up`, { method: "POST" });
+        if (response.ok) updateFeedback(card, await response.json().catch(() => ({})));
+      } catch (_) {
+        setFeedbackMessage(card, "couldn't copy automatically — use the source link");
+      }
+      return;
+    }
+
+    const endpoint = action === "report"
+      ? `/api/feed/${id}/report?reason=wrong_idol`
+      : `/api/feed/${id}/vote/${action === "upvote" ? "up" : "down"}`;
     const response = await fetch(endpoint, { method: "POST" });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || "That action could not be recorded.");
     updateFeedback(card, payload);
-    if (reportReason === "wrong_idol") {
-      setFeedbackMessage(card, "thanks — wrong idol report recorded ♡");
-    } else {
-      setFeedbackMessage(card, "vote recorded ♡");
-    }
+    setFeedbackMessage(card, action === "report" ? "thanks — wrong idol report recorded ♡" : "vote recorded ♡");
   } catch (error) {
     setFeedbackMessage(card, error.message || "That action could not be recorded.");
   } finally {
     control.disabled = false;
-  }
-}
-
-async function copyLink(card, button) {
-  const message = card.querySelector(".feedback-message");
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(card._item.url);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = card._item.url;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      textarea.remove();
-    }
-    message.textContent = "link copied ♡";
-    return true;
-  } catch (_) {
-    message.textContent = "couldn't copy automatically — use the source link";
-    return false;
-  } finally {
-    button.blur();
-  }
-}
-
-async function recordImplicitUpvote(card, id) {
-  try {
-    const response = await fetch(`/api/feed/${id}/vote/up`, { method: "POST" });
-    if (!response.ok) return;
-    const payload = await response.json().catch(() => ({}));
-    updateFeedback(card, payload);
-  } catch (_) {
-    // Copying is the primary action; voting failures should remain unobtrusive.
+    if (action === "copy") control.blur();
   }
 }
 
@@ -740,7 +377,7 @@ async function loadCollection(contentLinkId) {
   state.loadingMore = false;
   state.retryContinuation = false;
   setCollectionHeading();
-  setStatus("finding this set…");
+  setSentinel("finding this set…", "is-loading");
   try {
     const response = await fetch(`/api/collections/${contentLinkId}`);
     const payload = await response.json().catch(() => ({}));
@@ -757,7 +394,8 @@ async function loadCollection(contentLinkId) {
     message.className = "empty";
     message.textContent = error.message || "set unavailable — try again shortly";
     $("feed").appendChild(message);
-    setStatus(error.message || "set unavailable");
+    setSentinel();
+    setStatus("");
   }
 }
 
@@ -790,11 +428,7 @@ function navigateFeed(filters) {
 
 function submitFeedFilters(event) {
   event.preventDefault();
-  const query = $("query").value.trim();
-  navigateFeed({
-    query,
-    sort: $("sort").value,
-  });
+  navigateFeed({ query: $("query").value.trim(), sort: $("sort").value });
 }
 
 function loadViewFromLocation() {
@@ -822,7 +456,6 @@ async function loadFeed() {
   setCollectionHeading();
   $("query").blur();
   clearFeed();
-  setStatus("finding little links…");
   setSentinel("finding little links…", "is-loading");
   const params = new URLSearchParams({ limit: String(BATCH_SIZE), sort: state.sort });
   const submitButton = $("feed-form").querySelector('button[type="submit"]');
@@ -849,12 +482,12 @@ async function loadFeed() {
     }
     setSentinel(state.hasMore ? "" : "end of results");
     refreshFeedSentinelObserver();
-  } catch (error) {
+  } catch (_) {
     if (navigationToken !== state.navigationToken) return;
     state.hasMore = false;
     state.retryContinuation = false;
     setSentinel("couldn't load feed · tap to retry", "is-error");
-    setStatus(error.message || "something went wrong");
+    setStatus("");
   } finally {
     if (navigationToken === state.navigationToken) {
       state.loadingMore = false;
@@ -897,13 +530,12 @@ async function loadMoreFeed() {
     state.nextContinuationAt = state.hasMore ? Date.now() + CONTINUATION_GAP_MS : 0;
     setSentinel(state.hasMore ? "" : "end of results");
     refreshFeedSentinelObserver();
-  } catch (error) {
+  } catch (_) {
     if (navigationToken !== state.navigationToken) return;
     state.hasMore = true;
     state.retryContinuation = true;
     state.nextContinuationAt = 0;
     setSentinel("couldn't load more · tap to retry", "is-error");
-    setStatus(error.message || "more links unavailable");
   } finally {
     if (navigationToken === state.navigationToken) state.loadingMore = false;
   }
@@ -926,23 +558,17 @@ window.addEventListener("popstate", (event) => {
 
 $("feed-form").addEventListener("submit", submitFeedFilters);
 $("sort").addEventListener("change", submitFeedFilters);
-$("timeline-search").addEventListener("click", focusSearch);
-$("timeline-top").addEventListener("click", jumpToTop);
 $("feed-sentinel").addEventListener("click", () => {
   if ($("feed-sentinel").classList.contains("is-error") && !state.retryContinuation) loadFeed();
   else loadMoreFeed();
 });
-window.addEventListener("scroll", scheduleTimelineToolsUpdate, { passive: true });
 refreshFeedSentinelObserver();
 $("feed").addEventListener("click", (event) => {
   const titleFilter = event.target.closest("a[data-filter-query]");
   if (titleFilter) {
     if (!navigation.isPlainClick(event)) return;
     event.preventDefault();
-    navigateFeed({
-      query: titleFilter.dataset.filterQuery,
-      sort: $("sort").value,
-    });
+    navigateFeed({ query: titleFilter.dataset.filterQuery, sort: $("sort").value });
     return;
   }
   const collectionLink = event.target.closest("a.collection-link");

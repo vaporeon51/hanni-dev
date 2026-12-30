@@ -1104,6 +1104,8 @@ def fetch_candidates(
     role_id: str | None,
     limit: int,
     min_age: str = MIN_CONTENT_AGE,
+    *,
+    randomize: bool = False,
 ) -> list[Candidate]:
     """Select one dead Imgur row per URL in the order with the most user impact first."""
 
@@ -1139,6 +1141,8 @@ def fetch_candidates(
               AND cl.uploaded_date IS NOT NULL
               AND cl.uploaded_date > ri.birthday + %s::interval
               AND cl.url ILIKE '%%imgur.com/%%'
+              AND cl.url NOT ILIKE '%%imgur.com/a/%%'
+              AND cl.url NOT ILIKE '%%imgur.com/gallery/%%'
               {role_filter}
         ),
         one_candidate_per_url AS (
@@ -1172,7 +1176,11 @@ def fetch_candidates(
             author,
             uploaded_date
         FROM one_candidate_per_url
-        ORDER BY initial_reaction_count DESC, num_reports DESC, uploaded_date ASC, content_link_id ASC
+        ORDER BY {
+            "RANDOM()"
+            if randomize
+            else "(LN(1 + GREATEST(initial_reaction_count, 0)) + 1.0) / POWER(GREATEST(EXTRACT(EPOCH FROM (NOW() - uploaded_date)) / 86400.0, 0) / 180.0 + 1.0, 1.5) / (1.0 + recovery_generation * 0.75) DESC, uploaded_date DESC, content_link_id DESC"
+        }
         LIMIT %s
     """
     with connection.cursor(row_factory=dict_row) as cursor:
@@ -1977,12 +1985,453 @@ def run_batch_cli(argv: list[str] | None = None) -> int:
         return 1
 
 
+DEFAULT_MANUAL_BATCH_DIR = REPO_ROOT / ".revival-batch"
+
+
+def probe_video_metadata(video_path: Path) -> dict[str, Any]:
+    """Return width, height, and duration via ffprobe when available."""
+
+    if not shutil.which("ffprobe"):
+        return {}
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:format=duration",
+                "-of",
+                "json",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+        payload = json.loads(result.stdout or "{}")
+        streams = payload.get("streams") or [{}]
+        stream = streams[0] if isinstance(streams[0], dict) else {}
+        fmt = payload.get("format") if isinstance(payload.get("format"), dict) else {}
+        width = int(stream["width"]) if stream.get("width") else None
+        height = int(stream["height"]) if stream.get("height") else None
+        duration = round(float(fmt["duration"]), 2) if fmt.get("duration") else None
+        return {"width": width, "height": height, "duration": duration}
+    except Exception:
+        return {}
+
+
+def extract_imgur_album_hash(url: str) -> str | None:
+    parsed = urlparse(url.strip())
+    if parsed.netloc.lower() not in {"imgur.com", "www.imgur.com", "m.imgur.com"}:
+        return None
+    match = re.match(r"^/(?:a|gallery)/([A-Za-z0-9]+)", parsed.path)
+    return match.group(1) if match else None
+
+
+def fetch_imgur_album_media(album_url: str, client_id: str) -> list[dict[str, Any]]:
+    """Read direct media URLs + dimensions from an Imgur album via read-only API."""
+
+    album_hash = extract_imgur_album_hash(album_url)
+    if not album_hash:
+        raise ValueError(f"Not a recognized Imgur album URL: {album_url}")
+    response = requests.get(
+        f"{IMGUR_API_BASE}/album/{album_hash}/images",
+        headers={
+            "Authorization": f"Client-ID {client_id.strip()}",
+            "User-Agent": "hanni-content-recovery/1.0",
+        },
+        timeout=20,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"Imgur album fetch failed with HTTP {response.status_code}: {response.text.strip()[:300]}"
+        )
+    payload = response.json()
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        raise RuntimeError(f"Imgur album {album_hash} returned no media items")
+    results: list[dict[str, Any]] = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        media_id = entry.get("id")
+        url = entry.get("mp4") or entry.get("link")
+        if not isinstance(media_id, str) or not isinstance(url, str):
+            continue
+        results.append(
+            {
+                "media_id": media_id,
+                "url": url,
+                "width": entry.get("width"),
+                "height": entry.get("height"),
+                "description": (entry.get("description") or "").strip(),
+            }
+        )
+    return results
+
+
+def _match_album_to_manifest(
+    manifest_items: list[dict[str, Any]],
+    uploaded_items: list[dict[str, Any]],
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Match uploaded Imgur items to manifest entries safely."""
+
+    if len(uploaded_items) != len(manifest_items):
+        raise ValueError(
+            f"Count mismatch: manifest has {len(manifest_items)} prepared clips, "
+            f"but Imgur album has {len(uploaded_items)} items."
+        )
+
+    def dims_compatible(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
+        ew, eh = expected.get("width"), expected.get("height")
+        aw, ah = actual.get("width"), actual.get("height")
+        if not (ew and eh and aw and ah):
+            return True
+        return abs(int(ew) - int(aw)) <= 2 and abs(int(eh) - int(ah)) <= 2
+
+    # 1. Exact order match (most common when dragging sorted files onto Imgur).
+    if all(dims_compatible(m, u) for m, u in zip(manifest_items, uploaded_items)):
+        return list(zip(manifest_items, uploaded_items))
+
+    # 2. If Imgur uploaded files out-of-order, try unambiguous dimension matching.
+    remaining = list(enumerate(uploaded_items))
+    paired: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for item in manifest_items:
+        matches = [pair for pair in remaining if dims_compatible(item, pair[1])]
+        if len(matches) != 1:
+            raise ValueError(
+                "Imgur album order did not match prepared file dimensions, and automatic "
+                "dimension matching was ambiguous. Re-upload in order or pass direct URLs "
+                "in manifest order."
+            )
+        chosen = matches[0]
+        remaining.remove(chosen)
+        paired.append((item, chosen[1]))
+    return paired
+
+
+def run_prepare_cli(argv: list[str] | None = None) -> int:
+    """Download and trim dead Imgur candidates into a local folder for manual upload."""
+
+    parser = argparse.ArgumentParser(description="Prepare trimmed clips for manual Imgur batch upload.")
+    parser.add_argument("--limit", type=int, default=10, help="Number of candidates to prepare (default: 10)")
+    parser.add_argument("--random", action="store_true", help="Pick a random sample instead of highest-reaction first")
+    parser.add_argument("--role-id", default=None, help="Only prepare links for this role")
+    parser.add_argument("--dir", default=str(DEFAULT_MANUAL_BATCH_DIR), help="Output directory for prepared clips")
+    parser.add_argument("--channel-id", default=DEFAULT_CHANNEL_ID)
+    parser.add_argument("--guild-id", default=DEFAULT_GUILD_ID)
+    parser.add_argument("--auth-env", choices=("USER_AUTH",), default="USER_AUTH")
+    parser.add_argument("--max-pages", type=int, default=None)
+    parser.add_argument("--history-fallback", action="store_true")
+    args = parser.parse_args(argv)
+
+    load_dotenv(REPO_ROOT / ".env")
+    load_dotenv(REPO_ROOT / ".env.local", override=True)
+
+    out_dir = Path(args.dir).expanduser().resolve()
+    if out_dir.exists():
+        for existing in out_dir.iterdir():
+            if existing.is_file():
+                existing.unlink()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    prepared: list[dict[str, Any]] = []
+    unrecoverable = 0
+    failed = 0
+    batch_id = uuid.uuid4().hex
+    media_client = DiscordReadClient()
+    try:
+        with psycopg.connect(get_database_url()) as connection:
+            candidates = fetch_candidates(
+                connection,
+                args.role_id,
+                args.limit,
+                MIN_CONTENT_AGE,
+                randomize=args.random,
+            )
+            connection.commit()
+            print(f"Preparing up to {len(candidates)} clips into {out_dir}")
+            print_candidates(candidates)
+            if not candidates:
+                return 0
+
+            for candidate in candidates:
+                if candidate.recovery_generation >= CONTENT_RECOVERY_MAX_GENERATION:
+                    continue
+                target_generation = candidate.recovery_generation + 1
+                with tempfile.TemporaryDirectory(prefix=f"prepare-{candidate.content_link_id}-") as tmp:
+                    tmp_dir = Path(tmp)
+                    try:
+                        downloaded: DownloadedMedia | None = None
+                        source_generation = 0
+                        errors: list[str] = []
+                        for source in recovery_sources(connection, candidate):
+                            try:
+                                source_media_id = extract_imgur_id(source.url)
+                                if source.generation == 0:
+                                    downloaded = recover_content(
+                                        media_client,
+                                        args.auth_env,
+                                        args.guild_id,
+                                        args.channel_id,
+                                        source.url,
+                                        source_media_id,
+                                        tmp_dir,
+                                        args.max_pages,
+                                        True,
+                                        args.history_fallback,
+                                    )
+                                else:
+                                    downloaded = recover_direct_imgur(media_client, source_media_id, tmp_dir, True)
+                                    if downloaded is None:
+                                        raise UnrecoverableMediaError("prior replacement is no longer downloadable")
+                                source_generation = source.generation
+                                break
+                            except UnrecoverableMediaError as error:
+                                errors.append(f"{source.url}: {error}")
+                        if downloaded is None:
+                            raise UnrecoverableMediaError("; ".join(errors))
+
+                        trimmed = trim_leading_frames(
+                            downloaded.path,
+                            frames_to_drop(target_generation, source_generation),
+                            True,
+                        )
+                        index = len(prepared) + 1
+                        dest_name = f"{index:02d}_{candidate.content_link_id}.mp4"
+                        dest_path = out_dir / dest_name
+                        shutil.copy2(trimmed, dest_path)
+                        meta = probe_video_metadata(dest_path)
+                        prepared.append(
+                            {
+                                "index": index,
+                                "file": dest_name,
+                                "content_link_id": candidate.content_link_id,
+                                "role_id": candidate.role_id,
+                                "url": candidate.url,
+                                "original_url": candidate.original_url,
+                                "num_reports": candidate.num_reports,
+                                "initial_reaction_count": candidate.initial_reaction_count,
+                                "author": candidate.author,
+                                "uploaded_date": candidate.uploaded_date,
+                                "recovery_generation": candidate.recovery_generation,
+                                "replacement_generation": target_generation,
+                                "recovery_method": downloaded.recovery_method,
+                                "downloaded_size": downloaded.size,
+                                "trimmed_size": dest_path.stat().st_size,
+                                "trimmed_sha256": sha256(dest_path),
+                                **meta,
+                            }
+                        )
+                        dims = f"{meta.get('width')}x{meta.get('height')}" if meta.get("width") else "unknown"
+                        print(f"READY {dest_name} ({dest_path.stat().st_size / 1024 / 1024:.2f} MB, {dims})")
+                    except UnrecoverableMediaError as error:
+                        unrecoverable += 1
+                        exhausted = mark_recovery_exhausted(connection, candidate)
+                        print(f"UNRECOVERABLE {candidate.content_link_id}: {error} ({'exhausted' if exhausted else 'will retry'})")
+                    except Exception as error:
+                        failed += 1
+                        print(f"FAILED {candidate.content_link_id}: {error}")
+    finally:
+        media_client.close()
+
+    manifest_path = out_dir / "manifest.json"
+    manifest_path.write_text(json.dumps({"batch_id": batch_id, "items": prepared}, indent=2) + "\n")
+    print(f"\nPrepared {len(prepared)} clips (unrecoverable={unrecoverable}, failed={failed}) in {out_dir}")
+    if prepared:
+        print("Next steps:")
+        print(f"  1. Drag all {len(prepared)} .mp4 files from {out_dir} onto https://imgur.com/upload")
+        print("  2. Copy the album URL and run:")
+        print(f"     python scripts/recover_content.py commit <imgur-album-url>")
+    return 0
+
+
+def run_commit_cli(argv: list[str] | None = None) -> int:
+    """Validate and commit manually uploaded Imgur album/direct URLs from a prepared manifest."""
+
+    parser = argparse.ArgumentParser(description="Commit manually uploaded Imgur URLs for a prepared batch.")
+    parser.add_argument(
+        "urls",
+        nargs="+",
+        help="Either one Imgur album URL (https://imgur.com/a/...) or direct i.imgur.com URLs in manifest order",
+    )
+    parser.add_argument("--dir", default=str(DEFAULT_MANUAL_BATCH_DIR), help="Prepared batch directory")
+    parser.add_argument("--dry-run", action="store_true", help="Match and verify URLs without writing to Postgres")
+    args = parser.parse_args(argv)
+
+    load_dotenv(REPO_ROOT / ".env")
+    load_dotenv(REPO_ROOT / ".env.local", override=True)
+
+    client_id = os.getenv("IMGUR_CLIENT_ID", "").strip()
+    revival_webhook_url = os.getenv("DISCORD_REVIVAL_WEBHOOK_URL", "").strip()
+    if not client_id:
+        print("IMGUR_CLIENT_ID is not loaded", file=sys.stderr)
+        return 1
+    if not revival_webhook_url:
+        print("DISCORD_REVIVAL_WEBHOOK_URL is not loaded", file=sys.stderr)
+        return 1
+
+    batch_dir = Path(args.dir).expanduser().resolve()
+    manifest_path = batch_dir / "manifest.json"
+    if not manifest_path.is_file():
+        print(f"Manifest not found: {manifest_path}", file=sys.stderr)
+        return 1
+    manifest = json.loads(manifest_path.read_text())
+    manifest_items = manifest.get("items") or []
+    batch_id = uuid.uuid4().hex
+    if not manifest_items:
+        print("Manifest has no prepared items.", file=sys.stderr)
+        return 1
+
+    try:
+        if len(args.urls) == 1 and extract_imgur_album_hash(args.urls[0]):
+            uploaded_items = fetch_imgur_album_media(args.urls[0], client_id)
+        else:
+            uploaded_items = [
+                {"media_id": extract_imgur_id(url), "url": url.strip(), "width": None, "height": None}
+                for url in args.urls
+            ]
+        paired = _match_album_to_manifest(manifest_items, uploaded_items)
+    except Exception as error:
+        print(f"Commit aborted: {error}", file=sys.stderr)
+        return 1
+
+    print(f"Matched {len(paired)} uploaded clips to manifest (batch {batch_id}):")
+    for item, uploaded in paired:
+        print(f"  {item['file']} -> {uploaded['url']}")
+    if args.dry_run:
+        print("Dry run only; no database changes made.")
+        return 0
+
+    imgur_client = ImgurClient(client_id)
+    try:
+        with psycopg.connect(get_database_url()) as connection:
+            for item, uploaded in paired:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT is_dead FROM content_links WHERE content_link_id = %s",
+                        (item["content_link_id"],),
+                    )
+                    row = cursor.fetchone()
+                if not row or not row[0]:
+                    print(f"SKIPPED {item['content_link_id']}: already live or missing")
+                    continue
+                candidate = Candidate(
+                    content_link_id=item["content_link_id"],
+                    role_id=item["role_id"],
+                    url=item["url"],
+                    original_url=item.get("original_url"),
+                    num_reports=item["num_reports"],
+                    initial_reaction_count=item["initial_reaction_count"],
+                    author=item.get("author"),
+                    uploaded_date=item.get("uploaded_date"),
+                    recovery_generation=item["recovery_generation"],
+                )
+                start_recovery_item(connection, batch_id, candidate)
+                try:
+                    imgur_client.verify_direct_url(uploaded["url"])
+                    discord_result = probe_discord_embed(uploaded["url"], webhook_url=revival_webhook_url)
+                    if discord_result.status == "dead":
+                        detail = discord_result.error or "Discord did not produce a media embed"
+                        record_dead_replacement(
+                            connection,
+                            candidate,
+                            uploaded["url"],
+                            batch_id,
+                            item["recovery_method"],
+                            item["downloaded_size"],
+                            item["trimmed_size"],
+                            item["trimmed_sha256"],
+                            uploaded["media_id"],
+                            item["replacement_generation"],
+                        )
+                        send_recovery_dead_link_notice(
+                            connection,
+                            revival_webhook_url,
+                            uploaded["url"],
+                            candidate.url,
+                        )
+                        print(f"DEAD {candidate.content_link_id}: {detail}")
+                        continue
+                    if discord_result.status == "unknown" and not discord_result.embed_pending:
+                        detail = discord_result.error or "Discord revival verification failed"
+                        update_recovery_item(
+                            connection,
+                            batch_id,
+                            candidate,
+                            "failed",
+                            replacement_url=uploaded["url"],
+                            recovery_method=item["recovery_method"],
+                            imgur_id=uploaded["media_id"],
+                            downloaded_size=item["downloaded_size"],
+                            trimmed_size=item["trimmed_size"],
+                            trimmed_sha256=item["trimmed_sha256"],
+                            error=f"Discord revival validation failed: {detail}",
+                            num_reports_after=candidate.num_reports,
+                        )
+                        print(f"FAILED {candidate.content_link_id}: {detail}")
+                        continue
+                    finalize_pending_recovery(
+                        connection,
+                        PendingRecovery(
+                            candidate=candidate,
+                            uploaded=UploadedMedia(
+                                media_id=uploaded["media_id"],
+                                url=uploaded["url"],
+                                deletehash=None,
+                                processing_status=None,
+                            ),
+                            batch_id=batch_id,
+                            recovery_method=item["recovery_method"],
+                            downloaded_size=item["downloaded_size"],
+                            trimmed_size=item["trimmed_size"],
+                            trimmed_sha256=item["trimmed_sha256"],
+                            replacement_generation=item["replacement_generation"],
+                        ),
+                    )
+                except Exception as error:
+                    update_recovery_item(
+                        connection,
+                        batch_id,
+                        candidate,
+                        "failed",
+                        replacement_url=uploaded["url"],
+                        recovery_method=item["recovery_method"],
+                        imgur_id=uploaded["media_id"],
+                        downloaded_size=item["downloaded_size"],
+                        trimmed_size=item["trimmed_size"],
+                        trimmed_sha256=item["trimmed_sha256"],
+                        error=str(error),
+                        num_reports_after=candidate.num_reports,
+                    )
+                    print(f"FAILED {candidate.content_link_id}: {error}")
+
+            summary = summarize_recovery_batch(connection, batch_id, len(paired), False, None)
+            print(
+                f"Batch {batch_id}: {summary['status']} | "
+                f"succeeded={summary['succeeded_count']} "
+                f"dead={summary['dead_count']} "
+                f"failed={summary['failed_count']}"
+            )
+    finally:
+        imgur_client.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Dispatch either the single-URL recovery or batch recovery command."""
+    """Dispatch single-URL, automated batch, or manual prepare/commit recovery."""
 
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] == "batch":
         return run_batch_cli(arguments[1:])
+    if arguments and arguments[0] == "prepare":
+        return run_prepare_cli(arguments[1:])
+    if arguments and arguments[0] == "commit":
+        return run_commit_cli(arguments[1:])
     return run_single_cli(arguments)
 
 

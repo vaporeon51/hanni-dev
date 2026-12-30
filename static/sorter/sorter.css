@@ -928,6 +928,7 @@ footer a:hover { text-decoration: underline; }
   .ranking-heading { gap: 10px; }
   .ranking-heading h2 { font-size: 24px; }
   .result-image-label { width: 100%; margin-left: 0; justify-content: space-between; }
+  .result-image-label select { font-size: 16px; }
   .rank-highlights { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
   .rank-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
   .rank-highlight strong { font-size: 13px; }

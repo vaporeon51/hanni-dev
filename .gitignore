@@ -13,3 +13,4 @@ htmlcov/
 *.swp
 .content-backfill-state*.json
 .content-backfill-state*.json.tmp
+.revival-batch/

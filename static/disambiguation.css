@@ -133,4 +133,7 @@
 .review-card.saved { border-color: var(--green); }
 .review-card.dead .card-media { opacity: .45; }
 #status { min-height: 1.5em; color: var(--muted); font-size: 13px; }
-@media (max-width: 540px) { .photo-grid { grid-template-columns: 1fr; } }
+@media (max-width: 540px) {
+  #search { font-size: 16px; }
+  .photo-grid { grid-template-columns: 1fr; }
+}

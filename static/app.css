@@ -453,7 +453,8 @@ button:focus-visible,
 }
 
 @media (max-width: 420px) {
-  .search input { font-size: 15px; padding-inline: 14px; }
+  .search input { padding-inline: 14px; }
+  .search input::placeholder { font-size: 13px; }
 }
 
 @media (max-width: 360px) {
